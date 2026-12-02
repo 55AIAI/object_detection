@@ -1,0 +1,59 @@
+{
+  "schema_version": 1,
+  "mode": "recorded-model",
+  "device": "cpu",
+  "image": "chelsea.png",
+  "image_size": [
+    451,
+    300
+  ],
+  "source": {
+    "author": "Stefan van der Walt",
+    "license": "CC0-1.0",
+    "url": "https://scikit-image.org/docs/0.24.x/api/skimage.data.html#skimage.data.chelsea",
+    "sha256": "596aa1e7cb875eb79f437e310381d26b338a81c2da23439704a73c4651e8c4bb"
+  },
+  "models": {
+    "detector": "YOLOv8n",
+    "weights_sha256": "31e20dde3def09e2cf938c7be6fe23d9150bbbe503982af13345706515f2ef95",
+    "classifier": "OpenAI CLIP ViT-B/16",
+    "prompts": 80,
+    "clip_threshold": 0.4
+  },
+  "environment": {
+    "python": "3.11.0",
+    "torch": "2.11.0",
+    "torchvision": "0.26.0",
+    "ultralytics": "8.4.40",
+    "opencv-python": "4.13.0.92",
+    "numpy": "2.4.4",
+    "clip": "1.0"
+  },
+  "score_note": "CLIP scores are relative to the 80 COCO prompts, not calibrated probabilities.",
+  "result": {
+    "frame_index": 1,
+    "generation": 0,
+    "inference_ms": 928.11,
+    "detections": [
+      {
+        "bbox": [
+          2,
+          0,
+          431,
+          295
+        ],
+        "track_id": 1,
+        "detector_label": "cat",
+        "detector_score": 0.8874372243881226,
+        "clip_label": "cat",
+        "clip_score": 0.9387652277946472,
+        "clip_age_inferences": 0,
+        "label_source": "clip",
+        "selected_label": "cat",
+        "selected_score": 0.9387652277946472
+      }
+    ],
+    "crossings": [],
+    "counts": {}
+  }
+}

@@ -1,0 +1,212 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="theme-color" content="#0c1320" />
+    <meta
+      name="description"
+      content="VisionFlow: проверяемые результаты YOLOv8 + CLIP и воспроизведение трекинга с событиями пересечения линии."
+    />
+    <title>VisionFlow · YOLO + CLIP</title>
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2313202e'/%3E%3Cpath d='M7 9l9 15 9-15' stroke='%2363e0bc' stroke-width='4' fill='none'/%3E%3C/svg%3E"
+    />
+    <link rel="stylesheet" href="./styles.css" />
+    <script type="module" src="./app.mjs"></script>
+  </head>
+  <body>
+    <header>
+      <a class="brand" href="./"
+        ><span class="logo" aria-hidden="true">V</span
+        ><span>VisionFlow<small>YOLO + CLIP / VISION WORKSPACE</small></span></a
+      ><a
+        class="repo"
+        href="https://github.com/55AIAI/object_detection"
+        target="_blank"
+        rel="noreferrer"
+        >Исходный код ↗</a
+      >
+    </header>
+    <div class="notice">
+      Публичный просмотр записанных результатов · модели выполнены в Python ·
+      камера не запрашивается
+    </div>
+    <main class="workspace">
+      <aside class="sidebar">
+        <span class="eyebrow">ИСТОЧНИК</span>
+        <h1>От пикселей<br />к событиям.</h1>
+        <p class="intro">
+          Детекция, проверка меток и трекинг с открытым журналом результатов.
+        </p>
+        <div class="scene-buttons" aria-label="Сценарий">
+          <button id="scene-model" class="scene selected" aria-pressed="true">
+            <span class="scene-icon" aria-hidden="true">▧</span
+            ><span
+              ><b>YOLO + CLIP</b><small>Реальный прогон на фото</small></span
+            ></button
+          ><button id="scene-tracking" class="scene" aria-pressed="false">
+            <span class="scene-icon" aria-hidden="true">⌁</span
+            ><span
+              ><b>Трекинг объектов</b
+              ><small>90 синтетических кадров</small></span
+            >
+          </button>
+        </div>
+        <div class="control-card">
+          <h2>Отображение</h2>
+          <label class="check"
+            ><input id="boxes" type="checkbox" checked />Показать
+            разметку</label
+          >
+          <div class="photo-only">
+            <label class="check"
+              ><input id="clip" type="checkbox" checked />Использовать метку
+              CLIP</label
+            ><label class="range-label" for="confidence"
+              >Порог YOLO <output id="confidence-value">0.35</output></label
+            ><input
+              id="confidence"
+              type="range"
+              min=".25"
+              max=".95"
+              step=".05"
+              value=".35"
+            />
+            <p class="hint">
+              Фильтр записанных детекций. Повторный запуск модели не
+              выполняется.
+            </p>
+          </div>
+          <label class="check replay-only" hidden
+            ><input id="trails" type="checkbox" checked />Показать
+            траекторию</label
+          >
+        </div>
+        <a
+          id="download"
+          class="download"
+          href="./assets/model-result.json"
+          download
+          >Скачать JSON-результат</a
+        >
+        <details class="about">
+          <summary>Как запустить свой файл</summary>
+          <p>
+            Полная Python-версия работает с видео и веб-камерой. В репозитории
+            есть команды запуска, экспорт JSONL и тесты.
+          </p>
+          <code
+            >python yolo.py --source video.mp4 --headless --clip --events
+            output/frames.jsonl</code
+          >
+        </details>
+      </aside>
+      <section class="main-panel">
+        <div class="viewer-heading">
+          <div>
+            <span class="eyebrow" id="scene-type"
+              >RECORDED MODEL INFERENCE</span
+            >
+            <h2 id="scene-title">YOLOv8n + CLIP ViT-B/16</h2>
+            <p id="scene-description">
+              Две отдельные оценки для одной детекции.
+            </p>
+          </div>
+          <span id="mode-badge" class="badge">Реальные модели</span>
+        </div>
+        <div class="viewport">
+          <canvas
+            id="viewer"
+            width="451"
+            height="300"
+            aria-label="Изображение и разметка детекций"
+          ></canvas
+          ><span id="canvas-caption" class="canvas-caption"
+            >CPU · записанный результат</span
+          >
+        </div>
+        <div class="transport replay-only" hidden>
+          <button id="play" class="primary">Воспроизвести</button
+          ><label for="frame" class="sr-only">Кадр</label
+          ><input id="frame" type="range" min="1" max="90" value="1" /><output
+            id="frame-value"
+            >1 / 90</output
+          ><button id="restart" class="secondary">Сначала</button>
+        </div>
+        <div class="stats">
+          <article>
+            <span id="stat-one-title">Детекций на экране</span
+            ><strong id="stat-one">—</strong>
+          </article>
+          <article>
+            <span id="stat-two-title">Модели</span
+            ><strong id="stat-two">YOLO + CLIP</strong>
+          </article>
+          <article>
+            <span id="stat-three-title">Источник</span
+            ><strong id="stat-three">CC0 · фото</strong>
+          </article>
+        </div>
+        <section class="evidence">
+          <div class="section-heading">
+            <h2 id="details-title">Детекции и происхождение меток</h2>
+            <span id="data-badge">JSON evidence</span>
+          </div>
+          <div id="details"></div>
+          <p id="score-note" class="hint">
+            YOLO confidence и CLIP score имеют разный смысл. CLIP score
+            относителен к 80 текстовым подсказкам и не является калиброванной
+            вероятностью.
+          </p>
+        </section>
+        <p id="status" role="status"></p>
+      </section>
+      <aside class="inspector">
+        <span class="eyebrow">ПРОВЕРЯЕМЫЕ РЕЗУЛЬТАТЫ</span>
+        <h2>Что происходит<br />в пайплайне</h2>
+        <ol class="pipeline">
+          <li>
+            <b>YOLOv8</b>
+            <p>Находит рамки объектов и возвращает свою оценку.</p>
+          </li>
+          <li>
+            <b>ByteTrack</b>
+            <p>Поддерживает ID в пределах видимой траектории.</p>
+          </li>
+          <li>
+            <b>CLIP</b>
+            <p>
+              Сравнивает crop с 80 COCO-подсказками; метка применяется по
+              отдельному порогу.
+            </p>
+          </li>
+          <li>
+            <b>События</b>
+            <p>Траектории, направление и пересечение линии доступны в JSONL.</p>
+          </li>
+        </ol>
+        <div class="inspector-note">
+          <b>Без подмены результатов</b>
+          <p>
+            Фото показывает сохранённый вывод настоящих моделей. Второй сценарий
+            проверяет трекинг на синтетических боксах без YOLO.
+          </p>
+        </div>
+        <p class="attribution">
+          Фото Chelsea: Stefan van der Walt, CC0.
+          <a
+            href="https://scikit-image.org/docs/0.24.x/api/skimage.data.html#skimage.data.chelsea"
+            target="_blank"
+            rel="noreferrer"
+            >Источник и лицензия</a
+          >.
+        </p>
+      </aside>
+    </main>
+    <noscript
+      >Для просмотра интерактивных результатов включите JavaScript.</noscript
+    >
+  </body>
+</html>

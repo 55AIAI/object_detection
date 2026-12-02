@@ -24,3 +24,4 @@ output/
 .pytest_cache/
 *.avi
 *.mp4
+.qa/

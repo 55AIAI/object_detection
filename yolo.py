@@ -10,6 +10,8 @@ import cv2
 
 from modules.controls import ControlsModule, WINDOW
 from modules.detection import DetectionModule, Request, YoloBackend
+from modules.detection import clamp_roi
+from modules.reporting import frame_record
 from modules.state import AppState
 from modules.tracking import TrackingModule
 from modules.visualization import draw_detections, draw_roi, draw_panel, draw_alert_banner
@@ -27,6 +29,10 @@ def parser():
     p.add_argument("--headless", action="store_true", help="Process sequentially without GUI")
     p.add_argument("--output", type=Path, help="Annotated MP4; headless mode only")
     p.add_argument("--report", type=Path, help="Final JSON summary")
+    p.add_argument("--events", type=Path, help="Per-processed-frame JSONL detections and crossing events")
+    p.add_argument("--roi", nargs=4, type=int, metavar=("X1", "Y1", "X2", "Y2"), help="Initial ROI in input pixels")
+    p.add_argument("--line", nargs=2, default=("h", "0.5"), metavar=("AXIS", "FRACTION"),
+                   help="Crossing line: h/v and a fraction in (0, 1), e.g. --line v 0.5")
     p.add_argument("--max-frames", type=int, default=0, help="Captured-frame limit; 0 means all")
     p.add_argument("--demo", action="store_true", help="90 synthetic frames; no camera/model/network")
     return p
@@ -52,12 +58,16 @@ def run(args):
         raise ValueError("--output requires --headless; GUI recording uses V")
     if args.demo and args.clip:
         raise ValueError("--demo uses synthetic boxes and cannot enable CLIP")
-    for path in (args.report, args.output):
+    paths = [path for path in (args.report, args.output, args.events) if path]
+    for path in paths:
         if path and path.exists():
             raise ValueError(f"Output already exists: {path}")
-    if args.report and args.output and args.report.resolve() == args.output.resolve():
-        raise ValueError("Video and report paths must differ")
-    capture = detector = state = writer = None
+    if len({path.resolve() for path in paths}) != len(paths):
+        raise ValueError("Video, report and events paths must differ")
+    axis, fraction = args.line[0], float(args.line[1])
+    if axis not in ("h", "v") or not 0 < fraction < 1:
+        raise ValueError("Line requires h/v and a fraction in (0, 1)")
+    capture = detector = state = writer = event_file = None
     gui = False
     captured = processed = 0
     fps = 20.0
@@ -83,6 +93,7 @@ def run(args):
         height, width = frame.shape[:2]
         if width <= 230 or height < 240:
             raise ValueError("Frames must be wider than 230 and at least 240 pixels tall")
+        roi = clamp_roi(args.roi, width, height) if args.roi else None
         classifier = None
         if not args.demo:
             if not args.download_weights and not Path(args.weights).is_file():
@@ -96,8 +107,11 @@ def run(args):
                 from modules.clip_module import CLIPModule
                 classifier = CLIPModule(device)
         state = AppState(device, width, height)
+        state.input_mode = "sequential" if args.headless else "latest frame"
         state.conf_threshold, state.clip_module = args.confidence, classifier
         tracking = state.tracking = TrackingModule(width, height)
+        state.roi = roi
+        tracking.crossing_line = (axis, int((height if axis == "h" else width) * fraction))
         detector = DetectionModule(backend, classifier, args.clip_threshold)
         controls = None
         if not args.headless:
@@ -107,6 +121,10 @@ def run(args):
             detector.start()
         if args.output:
             writer = open_writer(args.output, width, height, fps)
+        if args.events:
+            args.events.parent.mkdir(parents=True, exist_ok=True)
+            event_file = args.events.open("x", encoding="utf-8")
+        processing_started = time.perf_counter()
         previous = time.perf_counter()
         last_result = -1
         display_packet = None
@@ -127,12 +145,15 @@ def run(args):
                 tracking.update(packet.detections, state)
                 processed += 1
                 display_packet = packet
+                if event_file is not None:
+                    record = frame_record(packet, tracking, "synthetic" if args.demo else "yolo")
+                    event_file.write(json.dumps(record, allow_nan=False) + "\n")
             # Boxes and trajectories are always drawn on the frame that produced them.
             if display_packet is not None and display_packet.generation == state.generation:
                 display = display_packet.frame.copy()
                 counts = Counter(state.object_memory[d[4]][0] for d in state.latest_detections)
                 draw_detections(display, state.latest_detections, state.object_memory, tracking,
-                                state.target_id, state.show_heatmap)
+                                state.target_id, state.show_heatmap, display_packet.evidence)
             else:
                 display, counts = frame.copy(), Counter()
             now = time.perf_counter()
@@ -159,9 +180,17 @@ def run(args):
             if args.max_frames and captured >= args.max_frames:
                 break
             ok, frame = capture.read()
-        summary = {"mode": "synthetic" if args.demo else "model",
+        elapsed = time.perf_counter() - processing_started
+        summary = {"schema_version": 1, "mode": "synthetic" if args.demo else "model",
                    "captured_frames": captured, "processed_frames": processed,
                    "crossings": dict(tracking.line_counts),
+                   "device": device, "frame_size": [width, height], "source_fps": fps,
+                   "roi": list(state.roi) if state.roi else None,
+                   "line": list(tracking.crossing_line), "confidence_threshold": state.conf_threshold,
+                   "clip_enabled": classifier is not None and classifier.enabled, "clip_threshold": args.clip_threshold,
+                   "processing_policy": "sequential" if args.headless else "latest-frame",
+                   "processing_seconds": round(elapsed, 4),
+                   "processed_fps": round(processed / elapsed, 2) if elapsed > 0 else 0,
                    "crossing_policy": "once per continuously visible track; reset on ROI/settings changes"}
         if args.report:
             args.report.parent.mkdir(parents=True, exist_ok=True)
@@ -174,14 +203,18 @@ def run(args):
             if detector is not None:
                 detector.stop()
         finally:
-            if writer is not None:
-                writer.release()
-            if state is not None and state.video_writer is not None:
-                state.video_writer.release()
-            if capture is not None:
-                capture.release()
-            if gui:
-                cv2.destroyAllWindows()
+            try:
+                if event_file is not None:
+                    event_file.close()
+            finally:
+                if writer is not None:
+                    writer.release()
+                if state is not None and state.video_writer is not None:
+                    state.video_writer.release()
+                if capture is not None:
+                    capture.release()
+                if gui:
+                    cv2.destroyAllWindows()
 
 
 def main(argv=None):

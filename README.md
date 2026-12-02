@@ -1,4 +1,4 @@
-# YOLO + CLIP Vision Pipeline
+# VisionFlow — YOLO + CLIP
 
 [![Vision checks](https://github.com/55AIAI/object_detection/actions/workflows/tests.yml/badge.svg)](https://github.com/55AIAI/object_detection/actions/workflows/tests.yml)
 
@@ -6,6 +6,16 @@ A Python desktop vision project combining **YOLOv8 detection, ByteTrack IDs, tra
 line crossing, an ROI, and optional OpenAI CLIP classification**. Works with a webcam or
 a local video. A synthetic demo exercises the full rendering and counting pipeline
 without a camera, neural-network weights, or network access.
+
+**[Open the public demo](https://55aiai.github.io/object_detection/)** ·
+[Portfolio walkthrough](docs/portfolio.md) · [Release notes](CHANGELOG.md)
+
+The public page is a lightweight viewer of **saved results**, with no account, camera
+permission or model download. Explore real YOLOv8n + CLIP output on a CC0 cat photo,
+compare the two scores, then replay 90 synthetic tracking frames, seek to a crossing,
+and download the original JSON. The full Python app runs inference on your own videos.
+
+![VisionFlow public demo](docs/images/visionflow.png)
 
 ## Try the synthetic demo
 
@@ -18,7 +28,7 @@ python -m venv .venv
 # Windows PowerShell: .venv\Scripts\Activate.ps1
 # Linux/macOS: source .venv/bin/activate
 python -m pip install -r requirements-core.txt
-python yolo.py --demo --headless --output output/demo.mp4 --report output/demo.json
+python yolo.py --demo --headless --output output/demo.mp4 --report output/demo.json --events output/events.jsonl
 ```
 
 The demo generates 90 frames with a moving green rectangle. Expected summary:
@@ -33,6 +43,7 @@ python -m pip install -r requirements.txt
 python yolo.py --source 0 --weights yolov8n.pt --download-weights
 python yolo.py --source 0 --weights yolov8n.pt --clip
 python yolo.py --source video.mp4 --weights yolov8n.pt --headless --output output/video.mp4 --report output/video.json
+python yolo.py --source video.mp4 --weights yolov8n.pt --clip --headless --roi 0 0 640 480 --line v 0.5 --events output/frames.jsonl
 ```
 
 The first command explicitly permits downloading YOLO weights; omit
@@ -64,6 +75,11 @@ MP4 writing requires an OpenCV build with a working `mp4v` encoder.
   ROI offsets and boxes are clipped to valid pixels.
 - Actual YOLO confidence is retained instead of displaying a fabricated 1.00.
   Missing track IDs remain untracked and cannot share CLIP memory or crossing counts.
+- JSONL export preserves the detector label/score, optional CLIP label/score, cache
+  age, selected label/source, boxes, crossing direction and cumulative counts.
+  Low CLIP scores remain inspectable even when the YOLO label is kept.
+- Headless ROI and crossing-line options make file runs reproducible. The summary
+  records settings, processing policy, frame dimensions and processing duration.
 - CLIP uses prompted text, normalized features and the learned logit scale.
   Failures produce a warning and fall back to YOLO for that frame.
 - Camera, writer and worker cleanup happens even after errors. Recording starts only
@@ -107,11 +123,46 @@ CLIP scores are relative softmax scores over the 80 COCO prompts, **not calibrat
 probabilities or verified corrections**. When enabled, a score above
 `--clip-threshold` (default 0.4) replaces the YOLO label. Otherwise YOLO stays.
 Reclassification happens on a new tracked ID and every 60 inference cycles.
-No accuracy gain, production readiness, hardware FPS, or safety-critical suitability
-is claimed. Real-camera behavior and GPU performance still need hardware evaluation.
+The included cat photo is a real-model integration example, not an accuracy benchmark.
+No accuracy gain or hardware FPS is claimed. Real-camera behavior and GPU performance
+still need hardware evaluation.
 
 All video processing is local. Model downloads contact their upstream hosts.
-No input footage, model weights or real-person images are committed to this repository.
+Model weights and private footage are excluded. The public photo is CC0; see
+[asset sources and provenance](demo/assets/SOURCES.md).
+
+## Reports and reproduction
+
+`--report` writes a final JSON summary; `--events` writes one JSONL record per processed
+frame, including empty frames. In GUI mode `frame_index` can skip because only the
+latest frame is processed. `generation` changes on a settings reset; counts reset too.
+The summary describes the final settings, while JSONL records retain each generation.
+
+Each detection contains `bbox` in input pixels, `track_id`, `detector_label`,
+`detector_score`, `clip_label`, `clip_score`, `clip_age_inferences`, `label_source`,
+`selected_label` and `selected_score`. Missing CLIP evidence is `null`.
+`label_source` is `yolo`, `clip` or `synthetic`; the fields never conflate the scores.
+Crossing events contain `track_id`, `label` and `direction` (`up/down/left/right`).
+The [serialization code](modules/reporting.py) defines schema version 1.
+
+`inference_ms` measures one detector + optional CLIP call (including tracker reset
+when applicable). `processing_seconds` excludes model loading but includes rendering,
+I/O and GUI pauses; `processed_fps` is that run's throughput, not model-only latency.
+Values in the public artifacts are observations from one CPU run, not benchmarks.
+
+To rebuild public evidence with the full dependencies and trusted local YOLO weights:
+
+```bash
+python scripts/build_evidence.py --weights yolov8n.pt
+node --test demo/evidence.test.mjs
+python scripts/serve_demo.py
+# Open http://127.0.0.1:5091/
+```
+
+CLIP may download its weights on the first explicit run. The generator processes
+the CC0 photo through real models and produces synthetic replay from the same Python
+pipeline. It records input/YOLO-weight SHA-256 hashes and resolved library versions.
+Model outputs and timings may differ across environments.
 
 ## Validation
 
@@ -120,9 +171,12 @@ python -m unittest discover -s tests -v
 python -m tests.model_smoke  # full requirements + downloads; CPU compatibility check
 ```
 
-28 regression tests cover latest-frame behavior, failures and cleanup, ROI bounds,
+35 regression tests cover latest-frame behavior, failures and cleanup, ROI bounds,
 CLIP cache/fallback, real confidence, untracked IDs, count lifetimes, controls,
-import safety, and decoding the generated MP4. CI runs them on Python 3.11/3.12/3.13.
+import safety, JSONL evidence, invalid scores, crossing events, and decoding the generated
+MP4. CI runs them on Python 3.11/3.12/3.13. Three Node tests validate score selection
+and replay consistency. A Chrome workflow checks toggles, threshold filtering, replay,
+event navigation, counts, download links and mobile layout; screenshots are CI artifacts.
 A separate CI job loads real YOLOv8n and CLIP ViT-B/16 weights and runs synthetic pixels
 through both models. This tests integration, not recognition quality.
 
@@ -130,15 +184,22 @@ Core and model dependencies have bounded version ranges; CLIP is fixed to a comm
 The model CI artifact records the resolved environment. This is not a complete
 cross-platform lock file.
 
+GitHub Pages deploys `demo/` only after a successful push's **Vision checks** workflow.
+No server-side inference or uploaded-video storage is deployed. To roll back a broken
+viewer, revert its commit on `main`; checks and Pages deployment run again.
+
 ## Structure
 
 - `yolo.py`: CLI, source lifecycle, rendering and sequential/interactive modes
 - `modules/detection.py`: YOLO adapter, CLIP policy, inference mailbox
 - `modules/clip_module.py`: OpenAI CLIP adapter
 - `modules/tracking.py`: trails, direction, heatmap, crossing counts
+- `modules/reporting.py`: portable per-frame JSONL evidence
 - `modules/controls.py`, `state.py`, `visualization.py`: desktop controls and display
 - `modules/demo.py`: synthetic source and color-based boxes
 - `tests/`: regression and real-model smoke checks
+- `demo/`: dependency-free browser viewer and recorded public evidence
+- `scripts/`: evidence generation, local preview and browser QA
 - [Design and validation notes](docs/design.md)
 
 ## Upstream projects

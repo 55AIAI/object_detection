@@ -10,7 +10,7 @@ def _text(frame, text, pos, scale=0.55, color=(255, 255, 255), thickness=1):
     cv2.putText(frame, text, pos, FONT, scale, color, thickness, cv2.LINE_AA)
 
 
-def draw_detections(frame, detections, memory_snap, tracking, target_id, show_heatmap):
+def draw_detections(frame, detections, memory_snap, tracking, target_id, show_heatmap, evidence=None):
     # Heatmap overlay
     if show_heatmap:
         overlay, alpha = tracking.get_heatmap_overlay()
@@ -55,7 +55,8 @@ def draw_detections(frame, detections, memory_snap, tracking, target_id, show_he
         cv2.rectangle(frame, (x1, y1), (x2, y2), color, thickness)
 
         direction = tracking.directions.get(tid, "")
-        tag = f"{label} {conf:.2f} [{direction}] ID:{tid}"
+        origin = "CLIP" if (evidence or {}).get(tid, {}).get("label_source") == "clip" else "DET"
+        tag = f"{label} {origin}:{conf:.2f} [{direction}] ID:{tid}"
         (tw, th), _ = cv2.getTextSize(tag, FONT, 0.48, 1)
         ty = max(y1 - 6, th + 2)
         cv2.rectangle(frame, (x1, ty - th - 2), (x1 + tw + 2, ty + 2), color, -1)
@@ -92,9 +93,9 @@ def draw_panel(frame, state, counts_snap, tracking):
 
     line("== YOLO + CLIP ==", (100, 220, 255), bold=True)
     y += 4
-    line(f"FPS:    {int(state.fps_display)}", (0, 255, 200))
+    line(f"Loop FPS: {int(state.fps_display)}", (0, 255, 200))
     line(f"Device: {state.device.upper()}", (180, 180, 255))
-    line("Input: latest frame", (180, 180, 180))
+    line(f"Input: {state.input_mode}", (180, 180, 180))
     line(f"Conf:   {state.conf_threshold:.2f}", (180, 180, 180))
     y += 6
 

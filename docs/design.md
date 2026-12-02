@@ -62,3 +62,22 @@ logit scale is applied. There is no real-scene accuracy dataset or measured FPS 
 
 References: [Ultralytics tracker API](https://docs.ultralytics.com/reference/trackers/track/)
 and [CLIP model forward](https://github.com/openai/CLIP/blob/main/clip/model.py).
+
+## Evidence and public viewer
+
+Result packets retain detector evidence separately from the selected label. A valid
+CLIP batch is cached with its inference-cycle index, including scores below the label
+replacement threshold. Invalid labels/nonfinite or out-of-range scores invalidate the
+batch and fall back to the detector. Reporting never serializes image pixels or paths.
+
+Crossing events are cleared at each tracking update and emitted only at the original
+counter increment. JSONL is written after applying a current-generation packet, once
+per processed frame. Replay counts therefore come from the recorded frame, avoiding
+double increments when a viewer seeks backward or replays an event.
+
+The public site has no inference backend, camera permission request or upload endpoint.
+Its photo artifact was produced with actual YOLO + CLIP on the credited CC0 sample;
+the synthetic artifact comes from the same headless path covered by regressions.
+The viewer changes presentation only. A filter cannot recover detections absent from
+the original model run. CI verifies both presentation behavior and Python integration;
+Pages publishes the exact successful push commit.

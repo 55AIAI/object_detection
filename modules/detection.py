@@ -1,7 +1,9 @@
 """Single-owner inference with a bounded, latest-frame mailbox."""
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import logging
+import math
 import threading
+import time
 import cv2
 
 LOG = logging.getLogger(__name__)
@@ -25,6 +27,8 @@ class Result:
     frame: object
     detections: tuple
     labels: dict
+    evidence: dict = field(default_factory=dict)
+    inference_ms: float = 0.0
 
 
 def clamp_roi(roi, width, height):
@@ -80,6 +84,7 @@ class DetectionModule:
 
     def process(self, request):
         """Synchronous mode for files/tests. Never call alongside the worker."""
+        started = time.perf_counter()
         if request.generation != self._generation:
             self.backend.reset()
             self._cache.clear()
@@ -109,17 +114,27 @@ class DetectionModule:
                     classified = self.clip.classify_batch([crops[i] for i in selected])
                     if len(classified) != len(selected):
                         raise ValueError("CLIP returned an unexpected number of labels")
+                    if any(not isinstance(label, str) or not label.strip() or
+                           not math.isfinite(float(score)) or not 0 <= float(score) <= 1
+                           for label, score in classified):
+                        raise ValueError("CLIP returned invalid labels or scores")
                     for index, (label, score) in zip(selected, classified):
                         d = detections[index]
-                        self._cache[d[4]] = ((label, score) if score > self.clip_threshold
-                                             else None)
+                        self._cache[d[4]] = (label, float(score), self._cycles)
                 except Exception:
                     LOG.warning("CLIP inference failed; using YOLO labels for this frame", exc_info=True)
                     self._cache.clear()
-            labels.update({tid: value for tid, value in self._cache.items() if value is not None})
+            labels.update({tid: value[:2] for tid, value in self._cache.items() if value[1] > self.clip_threshold})
         else:
             self._cache.clear()
-        return Result(request.sequence, request.generation, frame, tuple(detections), labels)
+        evidence = {d[4]: {"detector_label": d[5], "detector_score": d[6],
+            "clip_label": self._cache[d[4]][0] if d[4] in self._cache else None,
+            "clip_score": self._cache[d[4]][1] if d[4] in self._cache else None,
+            "clip_age_inferences": self._cycles - self._cache[d[4]][2] if d[4] in self._cache else None,
+            "label_source": "clip" if d[4] in self._cache and self._cache[d[4]][1] > self.clip_threshold else "detector"}
+            for d in detections}
+        return Result(request.sequence, request.generation, frame, tuple(detections), labels,
+                      evidence, (time.perf_counter() - started) * 1000)
 
     def start(self):
         if self._thread is not None:

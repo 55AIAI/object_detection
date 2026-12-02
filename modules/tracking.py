@@ -14,6 +14,7 @@ class TrackingModule:
         self.directions: dict[int, str] = {}         # tid -> direction string
         self.line_counts: dict[str, int] = defaultdict(int)  # label -> count
         self.crossed_ids: set = set()
+        self.events = []
 
         # Line crossing: (axis, position) — axis='h' or 'v', pos in pixels
         self.crossing_line = ('h', frame_h // 2)
@@ -24,6 +25,7 @@ class TrackingModule:
 
     def update(self, boxes_data: list, state):
         active_ids = set()
+        self.events = []
 
         for (x1, y1, x2, y2, tid, label, *_) in boxes_data:
             if tid < 0:
@@ -58,12 +60,16 @@ class TrackingModule:
                         with state.memory_lock:
                             lbl = state.object_memory.get(tid, (label, 1.0))[0]
                         self.line_counts[lbl] += 1
+                        self.events.append({"track_id": tid, "label": lbl,
+                                            "direction": "down" if cy > prev[1] else "up"})
                 else:
                     if (prev[0] < pos <= cx) or (prev[0] > pos >= cx):
                         self.crossed_ids.add(tid)
                         with state.memory_lock:
                             lbl = state.object_memory.get(tid, (label, 1.0))[0]
                         self.line_counts[lbl] += 1
+                        self.events.append({"track_id": tid, "label": lbl,
+                                            "direction": "right" if cx > prev[0] else "left"})
 
             # Heatmap
             cv2.circle(self.heatmap, (cx, cy), 18, 1.0, -1)
@@ -89,6 +95,7 @@ class TrackingModule:
         return overlay, alpha
 
     def reset(self):
+        self.events = []
         self.trajectories.clear()
         self.directions.clear()
         self.line_counts.clear()

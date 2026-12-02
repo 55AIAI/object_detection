@@ -14,6 +14,7 @@ class AppState:
         self.paused = self.fullscreen = self.recording = self.show_heatmap = False
         self.conf_threshold = 0.35
         self.fps_display = 0.0
+        self.input_mode = "latest frame"
         self.roi = self.target_id = self.video_writer = None
         self.generation = 0
 
